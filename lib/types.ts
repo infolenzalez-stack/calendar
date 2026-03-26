@@ -2,7 +2,8 @@ export interface Task {
   id: string;
   title: string;
   description?: string | null;
-  date?: Date | string | null;
+  startDate?: Date | string | null;
+  endDate?: Date | string | null;
   startTime?: string | null;
   endTime?: string | null;
   status: "not-started" | "waiting" | "in-progress" | "completed";
@@ -13,6 +14,7 @@ export interface Task {
   updatedAt: Date | string;
   completedAt?: Date | string | null;
   category?: Category;
+  assignments?: { userId: string }[];
 }
 
 export interface Project {
@@ -52,11 +54,13 @@ export interface User {
   fullName: string;
   username: string;
   email?: string | null;
+  inviteToken?: string | null;
   roleId?: string | null;
   role?: Role | null;
   timezone: string;
   isAdmin: boolean;
   isActive: boolean;
+  status?: "active" | "pending" | "deactivated";
   passwordChangedAt?: Date | string;
   createdAt?: Date | string;
   updatedAt?: Date | string;

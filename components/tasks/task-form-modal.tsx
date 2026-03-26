@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, SubmitEvent } from "react";
+import { useState, useEffect, useRef, SubmitEvent } from "react";
 import { useStore } from "@/lib/store";
 import { Task, TaskStatus, TaskPriority } from "@/lib/types";
 import {
@@ -31,7 +31,15 @@ export default function TaskFormModal({
   task = null,
   defaultDate,
 }: TaskFormModalProps) {
-  const { categories, addTask, updateTask, deleteTask } = useStore();
+  const {
+    categories,
+    projects,
+    addTask,
+    updateTask,
+    deleteTask,
+    users,
+    isCurrentUserAdmin,
+  } = useStore();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
@@ -40,13 +48,24 @@ export default function TaskFormModal({
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [notes, setNotes] = useState("");
-  const [date, setDate] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const [startTime, setStartTime] = useState("");
   const [endTime, setEndTime] = useState("");
   const [status, setStatus] = useState<TaskStatus>("not-started");
   const [priority, setPriority] = useState<TaskPriority>("medium");
+  const [projectId, setProjectId] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [show, setShow] = useState(true);
+
+  // Filter categories based on selected project
+  const filteredCategories = projectId
+    ? categories.filter((cat) => cat.projectId === projectId)
+    : [];
+
+  // User assignment state (admin only)
+  const [assignedUserIds, setAssignedUserIds] = useState<string[]>([]);
+  const originalAssignedIds = useRef<string[]>([]);
 
   // Initialize form with task data or defaults
   useEffect(() => {
@@ -54,29 +73,46 @@ export default function TaskFormModal({
       setTitle(task.title);
       setDescription(task.description || "");
       setNotes(task.description || ""); // Using description as notes for now
-      setDate(task.date ? new Date(task.date).toISOString().split("T")[0] : "");
+      setStartDate(
+        task.startDate
+          ? new Date(task.startDate).toISOString().split("T")[0]
+          : "",
+      );
+      setEndDate(
+        task.endDate ? new Date(task.endDate).toISOString().split("T")[0] : "",
+      );
       setStartTime(task.startTime || "");
       setEndTime(task.endTime || "");
       setStatus(task.status);
       setPriority(task.priority);
       setCategoryId(task.categoryId);
       setShow(task.show);
+      // Derive project from the task's category
+      const taskCategory = categories.find((c) => c.id === task.categoryId);
+      setProjectId(taskCategory?.projectId || "");
+      const ids = task.assignments?.map((a) => a.userId) || [];
+      setAssignedUserIds(ids);
+      originalAssignedIds.current = ids;
     } else {
       // Reset form
       setTitle("");
       setDescription("");
       setNotes("");
-      setDate(
+      setStartDate(
         defaultDate
           ? `${defaultDate.getFullYear()}-${String(defaultDate.getMonth() + 1).padStart(2, "0")}-${String(defaultDate.getDate()).padStart(2, "0")}`
           : "",
       );
+      setEndDate("");
       setStartTime("");
       setEndTime("");
       setStatus("not-started");
       setPriority("medium");
-      setCategoryId(categories[0]?.id || "");
+      setProjectId("");
+      setCategoryId("");
       setShow(true);
+      setAssignedUserIds([]);
+      originalAssignedIds.current = [];
     }
   }, [task, defaultDate, categories, open]);
 
@@ -88,7 +124,8 @@ export default function TaskFormModal({
       const taskData = {
         title,
         description: notes, // Using notes as description
-        date: date ? new Date(date).toISOString() : null,
+        startDate: startDate ? new Date(startDate).toISOString() : null,
+        endDate: endDate ? new Date(endDate).toISOString() : null,
         startTime: startTime || null,
         endTime: endTime || null,
         status,
@@ -96,6 +133,8 @@ export default function TaskFormModal({
         categoryId,
         show,
       };
+
+      let savedTaskId: string | null = null;
 
       if (task) {
         // Update existing task
@@ -108,6 +147,7 @@ export default function TaskFormModal({
         if (response.ok) {
           const updatedTask = await response.json();
           updateTask(task.id, updatedTask);
+          savedTaskId = task.id;
         }
       } else {
         // Create new task
@@ -120,7 +160,39 @@ export default function TaskFormModal({
         if (response.ok) {
           const newTask = await response.json();
           addTask(newTask);
+          savedTaskId = newTask.id;
         }
+      }
+
+      // Sync user assignments (admin only)
+      if (savedTaskId && isCurrentUserAdmin) {
+        const toAdd = assignedUserIds.filter(
+          (id) => !originalAssignedIds.current.includes(id),
+        );
+        const toRemove = originalAssignedIds.current.filter(
+          (id) => !assignedUserIds.includes(id),
+        );
+
+        await Promise.all([
+          ...toAdd.map((userId) =>
+            fetch("/api/assignments/task", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ taskId: savedTaskId, userId }),
+            }),
+          ),
+          ...toRemove.map((userId) =>
+            fetch(
+              `/api/assignments/task?taskId=${savedTaskId}&userId=${userId}`,
+              { method: "DELETE" },
+            ),
+          ),
+        ]);
+
+        // Sync assignments back to store
+        updateTask(savedTaskId, {
+          assignments: assignedUserIds.map((userId) => ({ userId })),
+        });
       }
 
       onOpenChange(false);
@@ -175,6 +247,29 @@ export default function TaskFormModal({
               />
             </div>
 
+            {/* Project */}
+            <div>
+              <Label htmlFor="project">Project *</Label>
+              <Select
+                id="project"
+                value={projectId}
+                onChange={(e) => {
+                  setProjectId(e.target.value);
+                  setCategoryId("");
+                }}
+                required
+              >
+                <option value="" disabled>
+                  Select a project
+                </option>
+                {projects.map((proj) => (
+                  <option key={proj.id} value={proj.id}>
+                    {proj.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+
             {/* Category */}
             <div>
               <Label htmlFor="category">Category *</Label>
@@ -183,14 +278,54 @@ export default function TaskFormModal({
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
                 required
+                disabled={!projectId}
               >
-                {categories.map((cat) => (
+                <option value="" disabled>
+                  {projectId ? "Select a category" : "Select a project first"}
+                </option>
+                {filteredCategories.map((cat) => (
                   <option key={cat.id} value={cat.id}>
                     {cat.name}
                   </option>
                 ))}
               </Select>
             </div>
+
+            {/* Assign Users (admin only) */}
+            {isCurrentUserAdmin && users.length > 0 && (
+              <div>
+                <Label>Assign Users</Label>
+                <div className="mt-1 max-h-32 overflow-y-auto border border-gray-300 dark:border-gray-600 rounded-lg p-2 space-y-1">
+                  {users.map((user) => (
+                    <label
+                      key={user.id}
+                      className="flex items-center space-x-2 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={assignedUserIds.includes(user.id)}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setAssignedUserIds((prev) => [...prev, user.id]);
+                          } else {
+                            setAssignedUserIds((prev) =>
+                              prev.filter((id) => id !== user.id),
+                            );
+                          }
+                        }}
+                        className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+                      />
+                      <span className="text-sm text-gray-900 dark:text-white">
+                        {user.fullName}{" "}
+                        <span className="text-gray-500 dark:text-gray-400">
+                          @{user.username}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Notes/Description */}
             <div>
@@ -204,15 +339,26 @@ export default function TaskFormModal({
               />
             </div>
 
-            {/* Date */}
-            <div>
-              <Label htmlFor="date">Date</Label>
-              <Input
-                id="date"
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-              />
+            {/* Date Range */}
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <Label htmlFor="startDate">Start Date</Label>
+                <Input
+                  id="startDate"
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                />
+              </div>
+              <div>
+                <Label htmlFor="endDate">End Date</Label>
+                <Input
+                  id="endDate"
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                />
+              </div>
             </div>
 
             {/* Time Range */}

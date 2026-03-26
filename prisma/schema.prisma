@@ -54,7 +54,8 @@ model Task {
   id          String           @id @default(uuid())
   title       String
   description String?
-  date        DateTime?
+  startDate   DateTime?
+  endDate     DateTime?
   startTime   String?
   endTime     String?
   status      String           @default("not-started") // not-started, waiting, in-progress, completed
@@ -75,7 +76,8 @@ model User {
   fullName           String
   username           String              @unique
   email              String?             @unique
-  passwordHash       String
+  passwordHash       String?
+  inviteToken        String?   @unique
   roleId             String?
   role               Role?               @relation(fields: [roleId], references: [id], onDelete: SetNull)
   timezone           String              @default("UTC")
